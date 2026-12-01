@@ -107,11 +107,13 @@ input{font:16px Inter,sans-serif;color:var(--ink);background:var(--bg);border:1p
 <script>
 {
 const $=s=>document.querySelector(s);
+/* versione statica: disegno e brano vengono sempre da data/. Con ?locale si torna alla bozza salvata nel browser. */
+const STATIC=!new URLSearchParams(location.search).has('locale'),PROJECT='data/panorama.json',mem=new Map();let audioSrc='';
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 let S;try{S=JSON.parse($('#state').textContent)}catch(e){}
 if(!S||!Array.isArray(S.markers))S={title:'Nuovo panorama',audio:null,stripW:29560,frameW:2560,frameH:1440,markers:[],saved:0};
-try{const l=JSON.parse(localStorage.getItem('pano-state')||'null');if(l&&Array.isArray(l.markers)&&(l.saved||0)>(S.saved||0))S=l}catch(e){}
-let strokes=[];try{const l=JSON.parse(localStorage.getItem('pano-sketch')||'null');if(Array.isArray(l))strokes=l}catch(e){}
+if(!STATIC)try{const l=JSON.parse(localStorage.getItem('pano-state')||'null');if(l&&Array.isArray(l.markers)&&(l.saved||0)>(S.saved||0))S=l}catch(e){}
+let strokes=[];if(!STATIC)try{const l=JSON.parse(localStorage.getItem('pano-sketch')||'null');if(Array.isArray(l))strokes=l}catch(e){}
 let ASSETS=null,bgImg=null,DB=null,DL=null,sel=null,pending=false,timer=0,lastDel=null,toastT=0,lastCur;
 const au=new Audio();au.preload='auto';
 const dur=()=>(isFinite(au.duration)&&au.duration>0)?au.duration:(S.audio&&S.audio.duration)||0;
@@ -124,12 +126,12 @@ const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,6);
 
 /* salvataggio */
 const dirty=new Set(),gone=new Set(),dirtyC=new Set();let chain=Promise.resolve();
-function local(){try{localStorage.setItem('pano-state',JSON.stringify(S))}catch(e){}idbPut(strokes.map(({b,...s})=>s),'sketch');try{localStorage.removeItem('pano-sketch')}catch(e){}}
+function local(){if(STATIC)return;try{localStorage.setItem('pano-state',JSON.stringify(S))}catch(e){}idbPut(strokes.map(({b,...s})=>s),'sketch');try{localStorage.removeItem('pano-sketch')}catch(e){}}
 async function saveFile(o){if(DL)return DL.save(o);const u=URL.createObjectURL(o.data instanceof Blob?o.data:new Blob([o.data]));const a=document.createElement('a');a.href=u;a.download=o.filename;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),30000);return{status:'saved'}}
 function kick(){S.saved=Date.now();pending=true;status('Modifiche non salvate…');clearTimeout(timer);timer=setTimeout(flush,900)}
 function save(id){dirty.add(id||'project');kick()}
 function saveChunk(c){dirtyC.add(c);kick()}
-function flush(){if(!pending)return;pending=false;local();if(!DB){dirty.clear();gone.clear();dirtyC.clear();status('Salvato in questo browser');return}
+function flush(){if(!pending)return;pending=false;local();if(!DB){dirty.clear();gone.clear();dirtyC.clear();status(STATIC?'Modifiche temporanee: usa “Salva progetto” per tenerle':'Salvato in questo browser');return}
 const ids=[...dirty],del=[...gone],cs=[...dirtyC];dirty.clear();gone.clear();dirtyC.clear();status('Salvataggio…');
 chain=chain.then(async()=>{for(const id of ids){if(id==='project'){const {markers,saved,synced,...p}=S;await DB.doc('project/main').set(p)}
 else{const m=S.markers.find(x=>x.id===id);if(m)await DB.doc('markers/'+id).set({t:m.t,name:m.name||''})}}
@@ -150,8 +152,8 @@ strokes=out.concat(mine).sort((a,b)=>a.id<b.id?-1:1);strokes.forEach(bbox);drawI
 
 /* audio */
 function idb(){return new Promise((res,rej)=>{try{const r=indexedDB.open('pano-audio',1);r.onupgradeneeded=()=>r.result.createObjectStore('f');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)}catch(e){rej(e)}})}
-async function idbPut(f,key='track'){try{const db=await idb();db.transaction('f','readwrite').objectStore('f').put(f,key)}catch(e){}}
-async function idbGet(key='track'){try{const db=await idb();return await new Promise(r=>{const q=db.transaction('f').objectStore('f').get(key);q.onsuccess=()=>r(q.result||null);q.onerror=()=>r(null)})}catch(e){return null}}
+async function idbPut(f,key='track'){if(STATIC){mem.set(key,f);return}try{const db=await idb();db.transaction('f','readwrite').objectStore('f').put(f,key)}catch(e){}}
+async function idbGet(key='track'){if(STATIC){if(!mem.has(key)&&key==='track'&&audioSrc)try{const r=await fetch(audioSrc);if(r.ok)mem.set(key,await r.blob())}catch(e){}return mem.get(key)||null}try{const db=await idb();return await new Promise(r=>{const q=db.transaction('f').objectStore('f').get(key);q.onsuccess=()=>r(q.result||null);q.onerror=()=>r(null)})}catch(e){return null}}
 async function loadAudio(file,fresh){au.src=URL.createObjectURL(file);if(fresh)idbPut(file);
 if(fresh||!(S.audio&&S.audio.peaks&&S.audio.peaks.length)){status('Analizzo il brano…');
 try{const buf=await file.arrayBuffer();const C=window.OfflineAudioContext||window.webkitOfflineAudioContext;const ab=await new C(1,44100,44100).decodeAudioData(buf);
@@ -308,8 +310,13 @@ drawOv()}
 (function loop(){if(!au.paused)tick();requestAnimationFrame(loop)})();
 const ro=new ResizeObserver(()=>layout());ro.observe(ed);ro.observe(wrap);
 fillFmt();layout();loadBg();
+async function loadStatic(){status('Carico disegno e brano…');
+try{const r=await fetch(PROJECT,{cache:'no-cache'});if(!r.ok)throw r.status;const p=await r.json();await applyProject(p);
+if(p.audio&&p.audio.src){audioSrc=p.audio.src;au.addEventListener('loadedmetadata',()=>{fillFmt();layout();tick(true)},{once:true});au.addEventListener('error',()=>status('Non riesco a caricare il brano'),{once:true});au.src=audioSrc}
+clearTimeout(timer);pending=false;dirty.clear();dirtyC.clear();tick(true);status('Pronto')}catch(e){status('Non riesco a caricare il disegno')}}
+if(STATIC)loadStatic();else{
 idbGet('sketch').then(a=>{if(Array.isArray(a)&&a.length&&!S.sk&&!dirtyC.size){strokes=a.filter(s=>s&&Array.isArray(s.p)).map(s=>({...s}));strokes.forEach(bbox);drawInk()}});
-if(S.audio){idbGet().then(f=>{if(f)loadAudio(f,false);else status('Ricarica il brano “'+S.audio.name+'” per riascoltarlo')})}
+if(S.audio){idbGet().then(f=>{if(f)loadAudio(f,false);else status('Ricarica il brano “'+S.audio.name+'” per riascoltarlo')})}}
 if(window.claude&&claude.use){
 claude.use('db').then(d=>{DB=d;if(d)listen();if(pending)flush()});
 claude.use('downloads').then(d=>{DL=d});

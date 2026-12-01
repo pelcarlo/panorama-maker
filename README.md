@@ -7,6 +7,8 @@ Editor a penna per disegnare la bozza di una striscia *moving panorama* sincroni
 - "Segui il brano" e "Modalità cinema" per vedere lo scorrimento come nel video
 - Esporta PNG, salva/apri il file di progetto `.panorama.json`
 
-Tutto resta nel browser di chi la usa: per passare il lavoro a qualcuno usa "Salva progetto".
+La pagina parte sempre dal disegno (`data/panorama.json`) e dal brano (`data/atomi.mp3`) pubblicati qui.
+Le modifiche fatte nella pagina sono temporanee: per tenerle usa "Salva progetto".
+Con `?locale` in fondo all'indirizzo si apre la bozza salvata nel proprio browser.
 
 Pagina: https://pelcarlo.github.io/panorama-maker/
